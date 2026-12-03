@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Laser & Ultrasonic Security Dashboard</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: Arial, sans-serif;
+      background: #0f131a;
+      color: #f1f5f9;
+      margin: 0;
+      padding: 20px;
+    }
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      background: #171e2b;
+      padding: 16px 20px;
+      border-radius: 10px;
+      border: 1px solid #263248;
+      margin-bottom: 18px;
+    }
+    button {
+      padding: 10px 18px;
+      font-size: 14px;
+      font-weight: bold;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      background: #2563eb;
+      color: #fff;
+    }
+    button:hover { background: #1d4ed8; }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: #171e2b;
+      border: 1px solid #263248;
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .label { font-size: 12px; color: #94a3b8; text-transform: uppercase; }
+    .value { font-size: 20px; font-weight: bold; margin-top: 6px; }
+    .ok { color: #4ade80; }
+    .warn { color: #f87171; }
+    .preview-box {
+      background: #171e2b;
+      border: 1px solid #263248;
+      border-radius: 10px;
+      padding: 18px;
+      margin-bottom: 18px;
+      text-align: center;
+    }
+    #latestImg {
+      max-width: 100%;
+      max-height: 420px;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      margin-top: 10px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .thumb {
+      background: #1e293b;
+      border-radius: 8px;
+      padding: 8px;
+      font-size: 12px;
+    }
+    .thumb img {
+      width: 100%;
+      height: 120px;
+      object-fit: cover;
+      border-radius: 6px;
+      margin-bottom: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div>
+        <h2 style="margin:0;">Security & Camera Node Dashboard</h2>
+        <small style="color:#94a3b8;">Laser &lt; {{ laser_threshold }} | Ultrasonic &le; {{ max_distance_cm }} cm</small>
+      </div>
+      <button id="toggleBtn" onclick="toggleArmed()">Toggle Arm / Disarm</button>
+    </div>
+
+    <div class="metrics">
+      <div class="card">
+        <div class="label">System Status</div>
+        <div id="armedVal" class="value {{ 'ok' if armed else 'warn' }}">
+          {{ 'ARMED' if armed else 'DISARMED' }}
+        </div>
+      </div>
+      <div class="card">
+        <div class="label">Laser Beam (D34)</div>
+        <div id="laserVal" class="value {{ 'warn' if laser_broken else 'ok' }}">
+          {{ 'BROKEN' if laser_broken else 'CLEAR' }} ({{ ldr if ldr is not none else '--' }})
+        </div>
+      </div>
+      <div class="card">
+        <div class="label">Ultrasonic (D27/D26)</div>
+        <div id="ultraVal" class="value {{ 'warn' if ultrasonic_near else 'ok' }}">
+          {{ ('%.1f cm' % distance) if distance is not none and distance >= 0 else '-- cm' }}
+        </div>
+      </div>
+      <div class="card">
+        <div class="label">Last Trigger</div>
+        <div id="lastTriggerVal" class="value" style="font-size:15px;">{{ last_trigger }}</div>
+        <small id="reasonVal" style="color:#94a3b8;">{{ reason }}</small>
+      </div>
+    </div>
+
+    <div class="preview-box">
+      <h3 style="margin-top:0;">Latest Captured Frame</h3>
+      <img id="latestImg"
+           src="{{ url_for('static', filename=image) if image else '' }}"
+           style="display: {{ 'inline-block' if image else 'none' }};"
+           alt="Latest ESP32-CAM Capture" />
+      <p id="noImgMsg" style="display: {{ 'none' if image else 'block' }}; color:#94a3b8;">
+        No image captured yet.
+      </p>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">Recent Events</h3>
+      <div id="historyGrid" class="grid">
+        {% for item in history %}
+          <div class="thumb">
+            {% if item.image %}
+              <img src="{{ url_for('static', filename=item.image) }}" alt="Event photo" />
+            {% endif %}
+            <div><strong>{{ item.reason }}</strong></div>
+            <div style="color:#94a3b8;">{{ item.time }}</div>
+          </div>
+        {% else %}
+          <p style="color:#94a3b8;">No events recorded yet.</p>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <script>
+    async function toggleArmed() {
+      await fetch("/api/toggle", { method: "POST" });
+      refreshState();
+    }
+
+    function renderHistory(items) {
+      const grid = document.getElementById("historyGrid");
+      if (!Array.isArray(items) || items.length === 0) {
+        grid.innerHTML = '<p style="color:#94a3b8;">No events recorded yet.</p>';
+        return;
+      }
+      grid.innerHTML = items.map(item => `
+        <div class="thumb">
+          ${item.image ? `<img src="/static/${item.image}" alt="Event photo" />` : ""}
+          <div><strong>${item.reason || "event"}</strong></div>
+          <div style="color:#94a3b8;">${item.time || ""}</div>
+        </div>
+      `).join("");
+    }
+
+    async function refreshState() {
+      try {
+        const res = await fetch("/api/state", { cache: "no-store" });
+        const d = await res.json();
+
+        const armedEl = document.getElementById("armedVal");
+        armedEl.textContent = d.armed ? "ARMED" : "DISARMED";
+        armedEl.className = "value " + (d.armed ? "ok" : "warn");
+
+        const laserEl = document.getElementById("laserVal");
+        const ldrText = d.ldr !== null && d.ldr !== undefined ? ` (${d.ldr})` : "";
+        laserEl.textContent = (d.laser_broken ? "BROKEN" : "CLEAR") + ldrText;
+        laserEl.className = "value " + (d.laser_broken ? "warn" : "ok");
+
+        const ultraEl = document.getElementById("ultraVal");
+        ultraEl.textContent = (d.distance !== null && d.distance !== undefined && d.distance >= 0)
+          ? `${Number(d.distance).toFixed(1)} cm`
+          : "-- cm";
+        ultraEl.className = "value " + (d.ultrasonic_near ? "warn" : "ok");
+
+        document.getElementById("lastTriggerVal").textContent = d.last_trigger || "Never";
+        document.getElementById("reasonVal").textContent = d.reason || "None";
+
+        const imgEl = document.getElementById("latestImg");
+        const noImgEl = document.getElementById("noImgMsg");
+        if (d.image) {
+          imgEl.src = `/static/${d.image}?t=${Date.now()}`;
+          imgEl.style.display = "inline-block";
+          noImgEl.style.display = "none";
+        }
+
+        renderHistory(d.history);
+      } catch (e) {
+        console.error("State poll failed:", e);
+      }
+    }
+
+    setInterval(refreshState, 2000);
+  </script>
+</body>
+</html>
